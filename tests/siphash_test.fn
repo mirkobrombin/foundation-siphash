@@ -1,0 +1,75 @@
+package siphash
+
+import octets
+import std.fs
+
+fn word(&from octets.Reader) String {
+    var out = octets.New()
+    while true {
+        const byte = from.Byte() else {
+            panic("the vectors are cut short")
+        }
+        if byte == 32 || byte == 10 {
+            break
+        }
+        out.Push(byte)
+    }
+    const text = out.Text() else {
+        panic("the vectors are no text")
+    }
+    text
+}
+
+fn vectors() octets.Reader {
+    const file = fs.ReadBytesSync("testdata/vectors.txt", 8388608) else {
+        panic("cannot read the vectors")
+    }
+    const all = octets.FromBytes(file)
+    octets.Read($all)
+}
+
+fn counted(size usize) octets.Octets {
+    var out = octets.New()
+    while out.Len() < size {
+        out.Push(u64.From(out.Len()))
+    }
+    out
+}
+
+fn testKey() Key {
+    const key = KeyOf(counted(16)) else {
+        panic("no key")
+    }
+    key
+}
+
+test "hashes are those of the authors" {
+    var from = vectors()
+    var size usize = 0
+    while from.Left() > 0 {
+        const data = counted(size)
+        var short = octets.New()
+        short.PushLittle(Sum(testKey(), data), 8)
+        expect(short.Hex() == word(&from))
+        expect(SumWide(testKey(), data).Hex() == word(&from))
+        size += 1
+    }
+    expect(size == 64)
+}
+
+test "the fast form is the one of Python" {
+    // Python hashes bytes this way, with a key of zeros when its seed is 0.
+    const key = Key { First = 0 Second = 0 }
+    expect(SumFast(key, octets.FromText("a")) == 0x407448D2B89B1813)
+    const word = octets.FromText("abcdefgh")
+    expect(SumFast(key, word) == 0x3F7B849C0B8E35EA)
+    const long = octets.FromText("The quick brown fox")
+    expect(SumFast(key, long) == 0x975E410714568333)
+}
+
+test "keys have 16 bytes" {
+    expect(KeyOf(counted(15)).IsNone() && KeyOf(counted(17)).IsNone())
+    const other = Key { First = 1 Second = 2 }
+    expect(SumText(other, "a") != SumText(testKey(), "a"))
+    expect(SumText(other, "a") == Sum(other, octets.FromText("a")))
+}

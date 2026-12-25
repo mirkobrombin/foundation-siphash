@@ -1,0 +1,120 @@
+package siphash
+
+import bitops
+import octets
+import std.concurrent
+
+// A secret of 16 bytes. Draw a new one when the program starts.
+@concurrent.Transferable()
+struct Key {
+    // Holds the first eight bytes, the lowest first.
+    First u64
+    // Holds the last eight bytes.
+    Second u64
+}
+
+// Reads a key from its 16 bytes.
+fn KeyOf(value octets.Octets) Option<Key> {
+    if value.Len() != 16 return .None
+    .Some(Key { First = value.Little(0, 8) Second = value.Little(8, 8) })
+}
+
+struct state {
+    one u64
+    two u64
+    three u64
+    four u64
+
+    fn mix(&self, rounds u64) void {
+        var one = self.one
+        var two = self.two
+        var three = self.three
+        var four = self.four
+        var left = rounds
+        while left > 0 {
+            one = bitops.Add(one, two)
+            three = bitops.Add(three, four)
+            two = bitops.Left(two, 13) ^ one
+            four = bitops.Left(four, 16) ^ three
+            one = bitops.Add(bitops.Left(one, 32), four)
+            three = bitops.Add(three, two)
+            two = bitops.Left(two, 17) ^ three
+            four = bitops.Left(four, 21) ^ one
+            three = bitops.Left(three, 32)
+            left -= 1
+        }
+        self.one = one
+        self.two = two
+        self.three = three
+        self.four = four
+    }
+
+    fn take(&self, word u64, rounds u64) void {
+        self.four = self.four ^ word
+        self.mix(rounds)
+        self.one = self.one ^ word
+    }
+
+    fn whole(self) u64 {
+        self.one ^ self.two ^ self.three ^ self.four
+    }
+}
+
+fn started(key Key, data octets.Octets, rounds u64, isWide bool) state {
+    const mark u64 = 0xEE if isWide else 0
+    var out = state {
+        one = key.First ^ 0x736F6D6570736575
+        two = key.Second ^ 0x646F72616E646F6D ^ mark
+        three = key.First ^ 0x6C7967656E657261
+        four = key.Second ^ 0x7465646279746573
+    }
+    const size = data.Len()
+    var at usize = 0
+    while at + 8 <= size {
+        out.take(data.Little(at, 8), rounds)
+        at += 8
+    }
+    // The last word holds what is left, and the size in its highest byte.
+    var last = u64.From(size % 256) << 56
+    if at < size {
+        last = last | data.Little(at, size - at)
+    }
+    out.take(last, rounds)
+    out
+}
+
+fn hashed(key Key, data octets.Octets, rounds u64, last u64) u64 {
+    var state = started(key, data, rounds, false)
+    state.three = state.three ^ 0xFF
+    state.mix(last)
+    state.whole()
+}
+
+// Returns the 8 bytes of SipHash-2-4, the usual one, as a number.
+fn Sum(key Key, data octets.Octets) u64 {
+    hashed(key, data, 2, 4)
+}
+
+// Returns SipHash-1-3, which is faster and strong enough for tables in memory.
+fn SumFast(key Key, data octets.Octets) u64 {
+    hashed(key, data, 1, 3)
+}
+
+// Returns SipHash-2-4 of a text.
+fn SumText(key Key, data String) u64 {
+    Sum(key, octets.FromText(data))
+}
+
+// Returns the 16 bytes of the wide form of SipHash-2-4, for codes that should
+// never meet by chance.
+fn SumWide(key Key, data octets.Octets) octets.Octets {
+    var state = started(key, data, 2, true)
+    state.three = state.three ^ 0xEE
+    state.mix(4)
+    var out = octets.New()
+    out.PushLittle(state.whole(), 8)
+    state.two = state.two ^ 0xDD
+    state.mix(4)
+    out.PushLittle(state.whole(), 8)
+    out
+}

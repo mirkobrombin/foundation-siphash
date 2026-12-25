@@ -1,0 +1,7 @@
+format foundation.lock/v1
+root siphash 0.1.0
+target linux
+package bitops 0.1.0 sha256:97c06e6926a584462fc3b9ed02890eb47e10564dcf6a71eef8b857583528c4ce registry foundation
+package octets 0.1.2 sha256:6fbd7d2185dda3d364a6ca64c6ab3f44ce1077075bf66ac3a1ce788deb78768f registry foundation
+edge siphash bitops
+edge siphash octets
